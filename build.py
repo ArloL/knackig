@@ -5,14 +5,25 @@
 
 `---` separates slides. Headings, tab-indented lines and tables and images are shown;
 other paragraphs are speaker notes. A slide holding only a `#` heading is a
-section slide. `<br>` breaks a line. Keys: → ← space, n notes, p presenter
-window (notes, next slide, timer; click the timer to reset), f fullscreen,
-Home/End. A click goes forward (left third: back) unless it selects text.
-Print gives one slide per page.
+section slide. `<br>` breaks a line. Keys: → ← space, n notes, d dark mode,
+p presenter window (notes, next slide, timer; click the timer to reset),
+f fullscreen, Home/End. A click goes forward (left third: back) unless it
+selects text. Touch: swipe left and right, swipe up for the notes and down to
+hide them; a touch screen also gets buttons for notes, dark mode and
+fullscreen. Print gives one slide per page. Served over http, the page
+reloads when the file changes and keeps its slide.
+
+Dark mode follows the system at the start; the switch then holds for the tab.
+It is never printed. The palette is the custom properties at the top of CSS.
+An SVG figure follows it by taking its colours from there, with the light
+value as fallback for the file on its own: style="fill: var(--fg, #1a1a1a)".
+Text on an --fg, --accent or --line shape is --bg. A figure that uses none of
+them, and every raster image, gets a white card in dark mode.
 
 A figure takes the room the slide has left. After writing the deck, the build
 renders every slide in headless Chromium and checks it. It fails on content
-outside the slide, text contrast below WCAG (4.5:1, large text 3:1), a figure
+outside the slide, text contrast below WCAG (4.5:1, large text 3:1; both in
+light and in dark mode), a figure
 without alt text and a title used twice. It warns on text under MIN_TEXT_PX,
 more than MAX_LINES lines and a title over MAX_TITLE_LINES lines: no standard
 exists for those. Colour as the only carrier of meaning, a figure's truth and
@@ -66,7 +77,8 @@ def image(alt, src):
         head = re.sub(r'\s(width|height)="[^"]*"', "", svg[:end])
         if "preserveAspectRatio" not in head:
             head += ' preserveAspectRatio="xMinYMin meet"'
-        return f'{head} class="fig" role="img" aria-label="{html.escape(alt)}"{svg[end:]}'
+        cls = "fig themed" if "var(--" in svg else "fig"  # takes its colours from the deck's palette
+        return f'{head} class="{cls}" role="img" aria-label="{html.escape(alt)}"{svg[end:]}'
     data = base64.b64encode(open(path, "rb").read()).decode()
     kind = mimetypes.guess_type(path)[0] or "image/png"
     return f'<img alt="{html.escape(alt)}" src="data:{kind};base64,{data}">'
@@ -131,10 +143,17 @@ def slide(source):
 
 
 CSS = """
-:root { --fg: #1a1a1a; --muted: #8a8a8a; --rule: #e4e4e4; --bg: #fff; --accent: #0a66d8; }
+:root { --fg: #1a1a1a; --bg: #fff; --accent: #0a66d8; --accent-deep: #08427b; --soft: #333; --line: #555;
+  --dim: #707070; --dim-inv: #d0d0d0; --muted: #8a8a8a; --rule: #e4e4e4; --code: #f3f3f3; }
+@media screen {
+  html.dark { --fg: #ececec; --bg: #141414; --accent: #6aa9ff; --accent-deep: #98c0f8; --soft: #d0d0d0; --line: #a6a6a6;
+    --dim: #9a9a9a; --dim-inv: #4a4a4a; --muted: #8f8f8f; --rule: #333; --code: #2a2a2a; }
+  html.dark .slide img, html.dark .slide svg.fig:not(.themed) { background: #fff; box-shadow: 0 0 0 16px #fff; }
+}
 * { box-sizing: border-box; margin: 0; }
-html, body { height: 100%; background: var(--bg); color: var(--fg); }
-body { font: 400 16px/1.4 -apple-system, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif; overflow: hidden; }
+html, body { height: 100%; background: var(--bg); color: var(--fg); overscroll-behavior: none; }
+body { font: 400 16px/1.4 -apple-system, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif; overflow: hidden;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 #stage { position: fixed; inset: 0; display: grid; place-items: center; }
 .slide { position: absolute; width: 1600px; height: 900px; padding: 110px 140px; display: none;
   flex-direction: column; justify-content: center; gap: 34px; transform-origin: center; }
@@ -143,30 +162,44 @@ body { font: 400 16px/1.4 -apple-system, "SF Pro Text", "Helvetica Neue", system
 .slide h1 { font-size: 92px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.05; }
 .slide h2 { font-size: 62px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.1; margin-bottom: 14px; }
 .slide p { font-size: 36px; line-height: 1.35; max-width: 1250px; }
-.slide h2 ~ p { color: #333; }
+.slide h2 ~ p { color: var(--soft); }
 .slide.section h1 { font-size: 120px; }
 .slide.title p { color: var(--muted); font-size: 32px; }
 .slide table { border-collapse: collapse; font-size: 29px; width: 100%; }
-.slide th { text-align: left; font-weight: 600; color: #555; font-size: 26px; text-transform: uppercase;
+.slide th { text-align: left; font-weight: 600; color: var(--line); font-size: 26px; text-transform: uppercase;
   letter-spacing: 0.06em; padding: 0 28px 14px 0; border-bottom: 2px solid var(--fg); }
 .slide td { padding: 16px 28px 16px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
-.slide code { font: 0.9em "SF Mono", Menlo, monospace; background: #f3f3f3; padding: 0 0.25em; border-radius: 4px; }
+.slide code { font: 0.9em "SF Mono", Menlo, monospace; background: var(--code); padding: 0 0.25em; border-radius: 4px; }
 .slide img, .slide svg.fig { flex: 0 1 auto; min-height: 0; max-width: 100%; align-self: flex-start; border-radius: 10px; }
 .slide img { object-fit: contain; object-position: left top; }
 .slide svg.fig { width: 100%; height: auto; }
 .slide strong { color: var(--accent); font-weight: 600; }
 .notes { display: none; }
 #notes { position: fixed; left: 0; right: 0; bottom: 0; max-height: 38vh; overflow: auto; background: #111; color: #eee;
-  font-size: 20px; padding: 18px 28px; display: none; }
+  font-size: 20px; padding: 18px 28px; display: none; border-top: 1px solid #333; }
 #notes p { margin-bottom: 10px; max-width: 70em; }
 body.shownotes #notes { display: block; }
 #count { position: fixed; right: 20px; bottom: 14px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
-body.shownotes #count { color: #888; z-index: 2; }
+body.shownotes #count { color: #888; z-index: 4; }
 #stage { overflow: hidden; }
-#next, #timer { display: none; }
+#next, #timer, #bar { display: none; }
+#bar { position: fixed; left: 8px; bottom: 4px; z-index: 3; gap: 4px; }
+#bar button { font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0; min-width: 44px;
+  min-height: 44px; padding: 0 10px; }
+body.shownotes #bar { left: 0; right: 0; bottom: 0; padding: 0 8px 4px; background: #111; }
+body.shownotes #bar button { color: #888; }
+@media (pointer: coarse) {
+  body:not(.presenter) #bar { display: flex; }
+  #notes { padding-bottom: 52px; }
+}
+@media (orientation: portrait) {
+  body:not(.presenter) #stage { align-items: start; }
+  body:not(.presenter) .slide { transform-origin: top center; }
+  body.shownotes:not(.presenter) #notes { top: calc(100vw * 9 / 16); max-height: none; }
+}
 body.presenter { background: #111; color: #eee; }
 body.presenter #stage { inset: 24px auto auto 24px; width: 58vw; height: calc(58vw * 9 / 16); background: var(--bg);
-  color: var(--fg); border-radius: 6px; }
+  color: var(--fg); border-radius: 6px; outline: 1px solid #333; }
 body.presenter #notes { display: block; left: calc(58vw + 48px); right: 24px; top: 24px; bottom: 24px; max-height: none;
   font-size: 26px; line-height: 1.45; background: none; padding: 0; }
 body.presenter #next { display: block; position: fixed; left: 24px; top: calc(58vw * 9 / 16 + 44px); width: 58vw;
@@ -176,7 +209,7 @@ body.presenter #timer { display: block; position: fixed; left: 24px; bottom: 20p
   font-variant-numeric: tabular-nums; cursor: pointer; }
 @media print {
   @page { size: 1600px 900px; margin: 0; }
-  body { overflow: visible; } #stage { position: static; display: block; } #count, #notes { display: none !important; }
+  body { overflow: visible; } #stage { position: static; display: block; } #count, #notes, #bar { display: none !important; }
   .slide { display: flex !important; position: relative; transform: none !important; page-break-after: always; }
 }
 """
@@ -189,6 +222,28 @@ const presenter = new URLSearchParams(location.search).has('presenter');
 let peer = presenter ? window.opener : null;
 if (presenter) document.body.classList.add('presenter');
 let i = Math.max(0, Math.min(slides.length - 1, (parseInt(location.hash.slice(1)) || 1) - 1));
+const root = document.documentElement, bar = document.getElementById('bar');
+const system = matchMedia('(prefers-color-scheme: dark)');
+const kept = k => { try { return sessionStorage.getItem(k); } catch { return null; } };
+const keep = (k, v) => { try { sessionStorage.setItem(k, v); } catch {} };
+function dark(on) {
+  root.classList.toggle('dark', on);
+  bar.querySelector('[data-do=dark]').textContent = on ? 'Light' : 'Dark';
+}
+function shownotes(on = !document.body.classList.contains('shownotes')) {
+  document.body.classList.toggle('shownotes', on);
+  keep('notes', on ? '1' : '');
+}
+const actions = {
+  notes: () => shownotes(),
+  dark: () => { dark(!root.classList.contains('dark')); keep('theme', root.classList.contains('dark') ? 'dark' : 'light'); },
+  full: () => document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen(),
+};
+if (!root.requestFullscreen) bar.querySelector('[data-do=full]').remove();
+dark(root.classList.contains('dark'));
+system.addEventListener('change', e => { if (!kept('theme')) dark(e.matches); });
+if (kept('notes')) shownotes(true);
+bar.addEventListener('click', e => { e.stopPropagation(); actions[e.target.dataset.do]?.(); });
 function fit() {
   const r = stage.getBoundingClientRect(), s = Math.min(r.width / 1600, r.height / 900);
   slides.forEach(el => el.style.transform = `scale(${s})`);
@@ -223,10 +278,11 @@ addEventListener('keydown', e => {
   else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) show(i - 1);
   else if (e.key === 'Home') show(0);
   else if (e.key === 'End') show(slides.length - 1);
-  else if (e.key === 'n') document.body.classList.toggle('shownotes');
+  else if (e.key === 'n') actions.notes();
+  else if (e.key === 'd') actions.dark();
   else if (e.key === 'p' && !presenter)
     peer = open(location.href.split(/[?#]/)[0] + '?presenter#' + (i + 1), 'presenter', 'popup,width=1280,height=800');
-  else if (e.key === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  else if (e.key === 'f') actions.full();
   else return;
   e.preventDefault();
 });
@@ -239,9 +295,34 @@ addEventListener('click', e => {
   const step = e.clientX > innerWidth / 3 ? 1 : -1;
   pending = setTimeout(() => { if (getSelection().isCollapsed) show(i + step); }, 250);
 });
+let touch = null;  // a swipe: sideways turns the slide, up shows the notes, down hides them
+addEventListener('touchstart', e => {
+  const one = e.touches.length === 1 && !e.target.closest('#notes, #bar') && (window.visualViewport?.scale ?? 1) < 1.01;
+  touch = one ? [e.touches[0].clientX, e.touches[0].clientY] : null;
+}, { passive: true });
+addEventListener('touchend', e => {
+  if (!touch) return;
+  const dx = e.changedTouches[0].clientX - touch[0], dy = e.changedTouches[0].clientY - touch[1];
+  touch = null;
+  if (Math.abs(dx) > 40 && Math.abs(dx) > 1.5 * Math.abs(dy)) show(i + (dx < 0 ? 1 : -1));
+  else if (Math.abs(dy) > 40 && Math.abs(dy) > 1.5 * Math.abs(dx)) shownotes(dy < 0);
+}, { passive: true });
 addEventListener('resize', fit);
 fit(); show(i);
-if (new URLSearchParams(location.search).has('check')) addEventListener('load', () => {
+const checking = new URLSearchParams(location.search).has('check');
+if (location.protocol.startsWith('http') && !checking) {  // served: reload when the file changes
+  let seen = null;
+  setInterval(async () => {
+    try {
+      const r = await fetch(location.pathname, { method: 'HEAD', cache: 'no-store' });
+      if (!r.ok) return;
+      const now = r.headers.get('last-modified') + ' ' + r.headers.get('content-length');
+      if (seen && now !== seen) location.reload();
+      seen = now;
+    } catch {}
+  }, 2000);
+}
+if (checking) addEventListener('load', () => {
   const L = LIMITS, out = [], s = slides[0].getBoundingClientRect().width / 1600;
   const rgb = c => { const m = (c || '').match(/[\d.]+/g); return m && m.length >= 3 && (m.length < 4 || +m[3] > 0) ? m.slice(0, 3).map(Number) : null; };
   const lum = c => { const [r, g, b] = c.map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
@@ -253,15 +334,21 @@ if (new URLSearchParams(location.search).has('check')) addEventListener('load', 
     const r = el.getBoundingClientRect();
     for (const e of document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)) {
       if (e === el || el.contains(e)) continue;
-      const c = rgb(isSvg(e) ? (/^(text|tspan|g|svg)$/.test(e.tagName) ? '' : getComputedStyle(e).fill) : getComputedStyle(e).backgroundColor);
+      const card = !isSvg(e) || e.tagName === 'svg';  // a figure's root can carry a background
+      const c = rgb(card ? getComputedStyle(e).backgroundColor : /^(text|tspan|g)$/.test(e.tagName) ? '' : getComputedStyle(e).fill);
       if (c) return c;
     }
     return [255, 255, 255];
   };
   const quote = el => JSON.stringify(el.textContent.trim().replace(/\s+/g, ' ').slice(0, 40));
-  slides.forEach((slide, k) => {
+  const was = root.classList.contains('dark');
+  for (const mode of [false, true]) slides.forEach((slide, k) => {
+    dark(mode);
     show(k);
-    const add = (level, msg) => out.push([k + 1, level, msg]);
+    const add = (level, msg) => {  // only contrast differs in dark mode
+      if (!mode) out.push([k + 1, level, msg]);
+      else if (msg.startsWith('contrast')) out.push([k + 1, level, 'dark mode: ' + msg]);
+    };
     const box = slide.getBoundingClientRect();
     const els = [...slide.querySelectorAll('*')].filter(el => !el.closest('.notes, defs'));
     const over = els.map(el => [el, el.getBoundingClientRect()]).filter(([, r]) => r.width && r.height)
@@ -287,6 +374,7 @@ if (new URLSearchParams(location.search).has('check')) addEventListener('load', 
       + slide.querySelectorAll('tbody tr').length;
     if (n > L.maxLines) add('warn', `${n} lines, more than ${L.maxLines}`);
   });
+  dark(was);
   const pre = document.createElement('pre');
   pre.id = 'check'; pre.textContent = JSON.stringify(out);
   document.body.append(pre);
@@ -333,8 +421,13 @@ def main():
     js = JS.replace("LIMITS", json.dumps(limits))
     page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(title[1].replace("<br>", " ") if title else "Slides")}</title><style>{CSS}</style></head>
-<body><div id="stage">{''.join(out)}</div><div id="notes"></div><div id="count"></div><div id="next"></div><div id="timer"></div><script>{js}</script></body></html>
+<title>{html.escape(title[1].replace("<br>", " ") if title else "Slides")}</title><style>{CSS}</style>
+<script>(function () {{
+  var t = null; try {{ t = sessionStorage.getItem('theme'); }} catch (e) {{}}
+  if (t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.classList.add('dark');
+}})();</script></head>
+<body><div id="stage">{''.join(out)}</div><div id="notes"></div><div id="count"></div><div id="next"></div><div id="timer"></div>
+<div id="bar"><button data-do="notes">Notes</button><button data-do="dark">Dark</button><button data-do="full">Full screen</button></div><script>{js}</script></body></html>
 """
     open(dst, "w", encoding="utf-8").write(page)
     print(f"{dst}: {len(parts)} slides")
