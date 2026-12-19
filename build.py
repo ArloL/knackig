@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render iA Presenter-style Markdown into one self-contained HTML deck.
 
-    python3 build.py [slides.md] [slides.html]
+    python3 build.py [slides.md] [slides.html] [--no-check]
 
 `---` separates slides. Headings, tab-indented lines and tables and images are shown;
 other paragraphs are speaker notes. A slide holding only a `#` heading is a
@@ -9,13 +9,30 @@ section slide. `<br>` breaks a line. Keys: → ← space, n notes, p presenter
 window (notes, next slide, timer; click the timer to reset), f fullscreen,
 Home/End. A click goes forward (left third: back) unless it selects text.
 Print gives one slide per page.
+
+A figure takes the room the slide has left. After writing the deck, the build
+renders every slide in headless Chromium and checks it. It fails on content
+outside the slide, text contrast below WCAG (4.5:1, large text 3:1), a figure
+without alt text and a title used twice. It warns on text under MIN_TEXT_PX,
+more than MAX_LINES lines and a title over MAX_TITLE_LINES lines: no standard
+exists for those. Colour as the only carrier of meaning, a figure's truth and
+notes that match the screen stay with a human reviewer.
 """
 import base64
 import html
+import json
 import mimetypes
 import os
 import re
+import shutil
+import subprocess
 import sys
+
+MIN_TEXT_PX = 24  # on the 1600 x 900 slide
+MAX_LINES = 6
+MAX_TITLE_LINES = 2
+PROBLEMS = []  # (slide number, "fail" or "warn", message)
+SLIDE = 0
 
 
 def inline(text):
@@ -40,6 +57,16 @@ BASE = "."
 
 def image(alt, src):
     path = os.path.join(BASE, src)
+    if not alt.strip():
+        PROBLEMS.append((SLIDE, "fail", f"figure {src} has no alt text"))
+    if path.endswith(".svg"):  # inline, so its text is real text and can be measured
+        svg = re.sub(r"<\?xml.*?\?>|<!DOCTYPE.*?>", "", open(path, encoding="utf-8").read(), flags=re.S).strip()
+        svg = re.sub(r'\b(id="|url\(#|href="#)', lambda m: f"{m[1]}s{SLIDE}-", svg)
+        end = svg.index(">")
+        head = re.sub(r'\s(width|height)="[^"]*"', "", svg[:end])
+        if "preserveAspectRatio" not in head:
+            head += ' preserveAspectRatio="xMinYMin meet"'
+        return f'{head} class="fig" role="img" aria-label="{html.escape(alt)}"{svg[end:]}'
     data = base64.b64encode(open(path, "rb").read()).decode()
     kind = mimetypes.guess_type(path)[0] or "image/png"
     return f'<img alt="{html.escape(alt)}" src="data:{kind};base64,{data}">'
@@ -120,11 +147,13 @@ body { font: 400 16px/1.4 -apple-system, "SF Pro Text", "Helvetica Neue", system
 .slide.section h1 { font-size: 120px; }
 .slide.title p { color: var(--muted); font-size: 32px; }
 .slide table { border-collapse: collapse; font-size: 29px; width: 100%; }
-.slide th { text-align: left; font-weight: 600; color: var(--muted); font-size: 22px; text-transform: uppercase;
+.slide th { text-align: left; font-weight: 600; color: #555; font-size: 26px; text-transform: uppercase;
   letter-spacing: 0.06em; padding: 0 28px 14px 0; border-bottom: 2px solid var(--fg); }
 .slide td { padding: 16px 28px 16px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
 .slide code { font: 0.9em "SF Mono", Menlo, monospace; background: #f3f3f3; padding: 0 0.25em; border-radius: 4px; }
-.slide img { max-width: 100%; max-height: 430px; align-self: flex-start; border-radius: 10px; }
+.slide img, .slide svg.fig { flex: 0 1 auto; min-height: 0; max-width: 100%; align-self: flex-start; border-radius: 10px; }
+.slide img { object-fit: contain; object-position: left top; }
+.slide svg.fig { width: 100%; height: auto; }
 .slide strong { color: var(--accent); font-weight: 600; }
 .notes { display: none; }
 #notes { position: fixed; left: 0; right: 0; bottom: 0; max-height: 38vh; overflow: auto; background: #111; color: #eee;
@@ -152,7 +181,7 @@ body.presenter #timer { display: block; position: fixed; left: 24px; bottom: 20p
 }
 """
 
-JS = """
+JS = r"""
 const slides = [...document.querySelectorAll('.slide')];
 const notes = document.getElementById('notes'), count = document.getElementById('count');
 const stage = document.getElementById('stage'), next = document.getElementById('next'), timer = document.getElementById('timer');
@@ -212,29 +241,109 @@ addEventListener('click', e => {
 });
 addEventListener('resize', fit);
 fit(); show(i);
+if (new URLSearchParams(location.search).has('check')) addEventListener('load', () => {
+  const L = LIMITS, out = [], s = slides[0].getBoundingClientRect().width / 1600;
+  const rgb = c => { const m = (c || '').match(/[\d.]+/g); return m && m.length >= 3 && (m.length < 4 || +m[3] > 0) ? m.slice(0, 3).map(Number) : null; };
+  const lum = c => { const [r, g, b] = c.map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const isSvg = el => el instanceof SVGElement;
+  const behind = el => {  // the colour painted under a piece of text
+    const cs = getComputedStyle(el);
+    if (isSvg(el) && rgb(cs.stroke) && cs.paintOrder.includes('stroke')) return rgb(cs.stroke);
+    const r = el.getBoundingClientRect();
+    for (const e of document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2)) {
+      if (e === el || el.contains(e)) continue;
+      const c = rgb(isSvg(e) ? (/^(text|tspan|g|svg)$/.test(e.tagName) ? '' : getComputedStyle(e).fill) : getComputedStyle(e).backgroundColor);
+      if (c) return c;
+    }
+    return [255, 255, 255];
+  };
+  const quote = el => JSON.stringify(el.textContent.trim().replace(/\s+/g, ' ').slice(0, 40));
+  slides.forEach((slide, k) => {
+    show(k);
+    const add = (level, msg) => out.push([k + 1, level, msg]);
+    const box = slide.getBoundingClientRect();
+    const els = [...slide.querySelectorAll('*')].filter(el => !el.closest('.notes, defs'));
+    const over = els.map(el => [el, el.getBoundingClientRect()]).filter(([, r]) => r.width && r.height)
+      .map(([el, r]) => [el, Math.max(box.left - r.left, r.right - box.right, box.top - r.top, r.bottom - box.bottom) / s])
+      .sort((a, b) => b[1] - a[1])[0];
+    if (over && over[1] > 1) add('fail', `<${over[0].tagName.toLowerCase()}> ${quote(over[0])} is ${Math.round(over[1])} px outside the slide`);
+    let small = null;
+    for (const el of els) {
+      if (![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+      const cs = getComputedStyle(el);
+      const px = parseFloat(cs.fontSize) * (isSvg(el) ? el.getScreenCTM().a / s : 1);
+      if (!small || px < small[0]) small = [px, el];
+      const fg = rgb(isSvg(el) ? cs.fill : cs.color);
+      if (!fg) continue;
+      const need = px >= 24 || (px >= 18.66 && +cs.fontWeight >= 700) ? 3 : 4.5, has = ratio(fg, behind(el));
+      if (has < need) add('fail', `contrast ${has.toFixed(2)}:1, needs ${need}:1: ${quote(el)}`);
+    }
+    if (small && small[0] < L.minText - 0.5) add('warn', `smallest text is ${small[0].toFixed(0)} px, under ${L.minText}: ${quote(small[1])}`);
+    const lines = el => Math.max(1, Math.round(el.getBoundingClientRect().height / s / parseFloat(getComputedStyle(el).lineHeight)));
+    const title = slide.querySelector('h1, h2');
+    if (title && lines(title) > L.maxTitleLines) add('warn', `title runs over ${lines(title)} lines`);
+    const n = [...slide.querySelectorAll('p, li')].filter(el => !el.closest('.notes')).reduce((a, el) => a + lines(el), 0)
+      + slide.querySelectorAll('tbody tr').length;
+    if (n > L.maxLines) add('warn', `${n} lines, more than ${L.maxLines}`);
+  });
+  const pre = document.createElement('pre');
+  pre.id = 'check'; pre.textContent = JSON.stringify(out);
+  document.body.append(pre);
+});
 """
 
 
+def rendered(dst):
+    """Problems found by rendering the deck in headless Chromium."""
+    names = [os.environ.get("CHROMIUM"), "/Applications/Chromium.app/Contents/MacOS/Chromium",
+             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "chromium", "google-chrome"]
+    exe = next((n for n in names if n and (os.path.exists(n) or shutil.which(n))), None)
+    if not exe:
+        return [(0, "fail", "no Chromium or Chrome found for the rendered checks (set CHROMIUM, or pass --no-check)")]
+    dom = subprocess.run([exe, "--headless", "--disable-gpu", "--hide-scrollbars", "--window-size=1600,900",
+                          "--virtual-time-budget=3000", "--dump-dom", f"file://{os.path.abspath(dst)}?check"],
+                         capture_output=True, text=True, timeout=120).stdout
+    found = re.search(r'<pre id="check">(.*?)</pre>', dom, re.S)
+    if not found:
+        return [(0, "fail", "the rendered checks did not run")]
+    return [tuple(row) for row in json.loads(html.unescape(found[1]))]
+
+
 def main():
-    src = sys.argv[1] if len(sys.argv) > 1 else "slides.md"
-    dst = sys.argv[2] if len(sys.argv) > 2 else re.sub(r"\.md$", ".html", src)
-    global BASE
+    args = [a for a in sys.argv[1:] if a != "--no-check"]
+    src = args[0] if args else "slides.md"
+    dst = args[1] if len(args) > 1 else re.sub(r"\.md$", ".html", src)
+    global BASE, SLIDE
     BASE = os.path.dirname(os.path.abspath(src))
     text = open(src, encoding="utf-8").read()
     parts = re.split(r"^---\s*$", text, flags=re.M)
     title = re.search(r"^#\s+(.*)", text, re.M)
-    out = []
+    out, titles = [], {}
     for k, part in enumerate(parts):
+        SLIDE = k + 1
         shown, notes, section = slide(part)
+        if heading := re.search(r"<h[12]>(.*?)</h[12]>", shown):
+            if heading[1] in titles:
+                PROBLEMS.append((SLIDE, "fail", f"same title as slide {titles[heading[1]]}"))
+            titles.setdefault(heading[1], SLIDE)
         cls = "slide" + (" section" if section else "") + (" title" if k == 0 else "")
         out.append(f'<section class="{cls}">{shown}<div class="notes">{notes}</div></section>')
+    limits = {"minText": MIN_TEXT_PX, "maxLines": MAX_LINES, "maxTitleLines": MAX_TITLE_LINES}
+    js = JS.replace("LIMITS", json.dumps(limits))
     page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(title[1].replace("<br>", " ") if title else "Slides")}</title><style>{CSS}</style></head>
-<body><div id="stage">{''.join(out)}</div><div id="notes"></div><div id="count"></div><div id="next"></div><div id="timer"></div><script>{JS}</script></body></html>
+<body><div id="stage">{''.join(out)}</div><div id="notes"></div><div id="count"></div><div id="next"></div><div id="timer"></div><script>{js}</script></body></html>
 """
     open(dst, "w", encoding="utf-8").write(page)
     print(f"{dst}: {len(parts)} slides")
+    if "--no-check" not in sys.argv:
+        PROBLEMS.extend(rendered(dst))
+    for number, level, message in sorted(PROBLEMS):
+        print(f"  {level.upper()} slide {number}: {message}")
+    if any(level == "fail" for _, level, _ in PROBLEMS):
+        sys.exit(1)
 
 
 if __name__ == "__main__":
