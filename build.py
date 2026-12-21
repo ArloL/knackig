@@ -197,16 +197,22 @@ body.shownotes #bar button { color: #888; }
   body:not(.presenter) .slide { transform-origin: top center; }
   body.shownotes:not(.presenter) #notes { top: calc(100vw * 9 / 16); max-height: none; }
 }
-body.presenter { background: #111; color: #eee; }
-body.presenter #stage { inset: 24px auto auto 24px; width: 58vw; height: calc(58vw * 9 / 16); background: var(--bg);
+body.presenter { background: #111; color: #eee; display: grid; gap: 16px 32px; padding: 24px 24px 40px;
+  grid-template: "stage notes" auto "next notes" auto "timer notes" 1fr / minmax(0, 3fr) minmax(0, 2fr); }
+body.presenter #stage { position: relative; inset: auto; grid-area: stage; aspect-ratio: 16 / 9; background: var(--bg);
   color: var(--fg); border-radius: 6px; outline: 1px solid #333; }
-body.presenter #notes { display: block; left: calc(58vw + 48px); right: 24px; top: 24px; bottom: 24px; max-height: none;
-  font-size: 26px; line-height: 1.45; background: none; padding: 0; }
-body.presenter #next { display: block; position: fixed; left: 24px; top: calc(58vw * 9 / 16 + 44px); width: 58vw;
-  color: #999; font-size: 24px; }
+body.presenter #notes { display: block; position: static; grid-area: notes; min-height: 0; max-height: none;
+  font-size: 24px; line-height: 1.45; background: none; padding: 0; border: 0; }
+body.presenter #next { display: block; grid-area: next; color: #999; font-size: 22px; }
 body.presenter #next b { color: #eee; font-weight: 600; }
-body.presenter #timer { display: block; position: fixed; left: 24px; bottom: 20px; font-size: 64px; font-weight: 300;
-  font-variant-numeric: tabular-nums; cursor: pointer; }
+body.presenter #timer { display: block; grid-area: timer; align-self: end; font-size: 64px; font-weight: 300;
+  line-height: 1; font-variant-numeric: tabular-nums; cursor: pointer; }
+@media (orientation: portrait), (max-width: 1000px) {
+  body.presenter { gap: 12px 24px; grid-template: "stage stage" auto "next timer" auto "notes notes" 1fr / 1fr auto; }
+  body.presenter #next { align-self: center; }
+  body.presenter #timer { font-size: 40px; }
+  body.presenter #notes { font-size: 22px; }
+}
 @media print {
   @page { size: 1600px 900px; margin: 0; }
   body { overflow: visible; } #stage { position: static; display: block; } #count, #notes, #bar { display: none !important; }
@@ -252,6 +258,7 @@ function show(n, fromPeer) {
   i = Math.max(0, Math.min(slides.length - 1, n));
   slides.forEach((el, k) => el.classList.toggle('on', k === i));
   notes.innerHTML = slides[i].querySelector('.notes').innerHTML || '<p>(no notes)</p>';
+  notes.scrollTop = 0;
   count.textContent = `${i + 1} / ${slides.length}`;
   history.replaceState(null, '', location.search + '#' + (i + 1));
   if (presenter) {
