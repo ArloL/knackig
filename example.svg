@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 300" font-family="-apple-system, 'Helvetica Neue', Arial, sans-serif" font-size="34">
+  <rect x="2" y="80" width="380" height="140" rx="12" style="fill: none; stroke: var(--line, #555)" stroke-width="3"/>
+  <text x="192" y="162" text-anchor="middle" style="fill: var(--fg, #1a1a1a)">slides.md</text>
+  <path d="M400 150h460m-22-14l22 14l-22 14" fill="none" style="stroke: var(--line, #555)" stroke-width="3"/>
+  <rect x="880" y="80" width="380" height="140" rx="12" style="fill: var(--accent, #0a66d8)"/>
+  <text x="1070" y="162" text-anchor="middle" style="fill: var(--bg, #fff)">slides.html</text>
+</svg>
