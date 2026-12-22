@@ -18,6 +18,22 @@ Everything else is only for the speaker.
 
 ---
 
+## Lists and links
+
+	1. Indent a list to show it
+	2. [Links](https://commonmark.org/help/) open in a new tab
+
+---
+
+## Code is always shown
+
+```sh
+# --- and # mean nothing in here
+python3 build.py slides.md
+```
+
+---
+
 ## Tables are always shown
 
 | Key | Does |

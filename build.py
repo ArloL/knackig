@@ -3,8 +3,8 @@
 
     python3 build.py [slides.md] [slides.html] [--no-check]
 
-`---` separates slides. Headings, tab-indented lines and tables and images are shown;
-other paragraphs are speaker notes. A slide holding only a `#` heading is a
+`---` separates slides. Headings, tab-indented lines, tables, images and fenced code
+are shown; other paragraphs are speaker notes. A slide holding only a `#` heading is a
 section slide. `<br>` breaks a line. Keys: → ← space, n notes, d dark mode,
 p presenter window (notes, next slide, timer; click the timer to reset),
 f fullscreen, Home/End. A click goes forward (left third: back) unless it
@@ -23,8 +23,8 @@ them, and every raster image, gets a white card in dark mode.
 A figure takes the room the slide has left. After writing the deck, the build
 renders every slide in headless Chromium and checks it. It fails on content
 outside the slide, text contrast below WCAG (4.5:1, large text 3:1; both in
-light and in dark mode), a figure
-without alt text and a title used twice. It warns on text under MIN_TEXT_PX,
+light and in dark mode), a figure that is missing or has no alt text, an
+unclosed code fence and a title used twice. It warns on text under MIN_TEXT_PX,
 more than MAX_LINES lines and a title over MAX_TITLE_LINES lines: no standard
 exists for those. Colour as the only carrier of meaning, a figure's truth and
 notes that match the screen stay with a human reviewer.
@@ -46,16 +46,29 @@ PROBLEMS = []  # (slide number, "fail" or "warn", message)
 SLIDE = 0
 
 
+FENCE = re.compile(r"\t?(```+|~~~+)")
+ITEM = re.compile(r"\s*(?:[-*]|(\d{1,2})\.)\s+")
+
+
 def inline(text):
+    kept = []  # code and link targets, which emphasis must not touch
+
+    def keep(markup):
+        kept.append(markup)
+        return f"\0{len(kept) - 1}\0"
+
+    text = re.sub(r"`([^`]+)`", lambda m: keep(f"<code>{html.escape(m[1], quote=False)}</code>"), text)
     text = html.escape(text, quote=False).replace("&lt;br&gt;", "<br>")
-    text = re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
+    text = re.sub(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)", lambda m: keep(
+        f'<a target="_blank" rel="noopener" href="{m[2].replace('"', "&quot;")}">') + m[1] + "</a>", text)
     text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
     text = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"<em>\1</em>", text)
-    return text
+    return re.sub(r"\0(\d+)\0", lambda m: kept[int(m[1])], text)
 
 
 def table(rows):
-    cells = [[c.strip() for c in r.strip().strip("|").split("|")] for r in rows]
+    cells = [[c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", re.sub(r"^\||(?<!\\)\|$", "", r.strip()))]
+             for r in rows]
     head, body = cells[0], [r for r in cells[1:] if not all(re.fullmatch(r":?-+:?", c) for c in r)]
     out = ["<table><thead><tr>", *(f"<th>{inline(c)}</th>" for c in head), "</tr></thead><tbody>"]
     for r in body:
@@ -70,6 +83,9 @@ def image(alt, src):
     path = os.path.join(BASE, src)
     if not alt.strip():
         PROBLEMS.append((SLIDE, "fail", f"figure {src} has no alt text"))
+    if not os.path.isfile(path):
+        PROBLEMS.append((SLIDE, "fail", f"figure {src} not found"))
+        return ""
     if path.endswith(".svg"):  # inline, so its text is real text and can be measured
         svg = re.sub(r"<\?xml.*?\?>|<!DOCTYPE.*?>", "", open(path, encoding="utf-8").read(), flags=re.S).strip()
         svg = re.sub(r'\b(id="|url\(#|href="#)', lambda m: f"{m[1]}s{SLIDE}-", svg)
@@ -96,6 +112,16 @@ def blocks(lines):
         line = lines[i].rstrip()
         if not line.strip():
             flush()
+        elif m := FENCE.match(line):
+            flush()
+            code = []
+            i += 1
+            while i < len(lines) and not lines[i].startswith(m[1]):
+                code.append(lines[i])
+                i += 1
+            if i == len(lines):
+                PROBLEMS.append((SLIDE, "fail", "code fence is not closed"))
+            out.append(f"<pre><code>{html.escape(chr(10).join(code), quote=False)}</code></pre>")
         elif m := re.match(r"(#{1,6})\s+(.*)", line):
             flush()
             out.append(f"<h{len(m[1])}>{inline(m[2])}</h{len(m[1])}>")
@@ -110,13 +136,19 @@ def blocks(lines):
                 i += 1
             out.append(table(rows))
             continue
-        elif re.match(r"\s*[-*]\s+", line):
+        elif m := ITEM.match(line):
             flush()
-            items = []
-            while i < len(lines) and re.match(r"\s*[-*]\s+", lines[i]):
-                items.append(f"<li>{inline(re.sub(r'^\s*[-*]\s+', '', lines[i]))}</li>")
+            number, items = m[1], []
+            while i < len(lines) and lines[i].strip():
+                if (m := ITEM.match(lines[i])) and bool(m[1]) == bool(number):
+                    items.append(lines[i][m.end():].strip())
+                elif not m and re.match(r"\s+(?!\||!\[)", lines[i]):  # an item that runs on
+                    items[-1] += " " + lines[i].strip()
+                else:
+                    break
                 i += 1
-            out.append(f"<ul>{''.join(items)}</ul>")
+            tag, start = ("ol", f' start="{number}"') if number else ("ul", "")
+            out.append(f"<{tag}{start}>{''.join(f'<li>{inline(t)}</li>' for t in items)}</{tag}>")
             continue
         else:
             para.append(line.strip())
@@ -125,10 +157,36 @@ def blocks(lines):
     return "\n".join(out)
 
 
-def slide(source):
-    shown, notes = [], []
-    for line in source.splitlines():
-        if not line.strip():
+def split(text):
+    """The slides' sources, and the text without fenced code."""
+    parts, prose, fence = [[]], [], None
+    for line in text.splitlines():
+        if fence:
+            if line.removeprefix("\t").startswith(fence):
+                fence = None
+        elif m := FENCE.match(line):
+            fence = m[1]
+        elif re.fullmatch(r"---\s*", line):
+            parts.append([])
+            continue
+        else:
+            prose.append(line)
+        parts[-1].append(line)
+    return parts, "\n".join(prose)
+
+
+def slide(lines):
+    shown, notes, fence = [], [], None
+    for line in lines:
+        if fence:
+            line = line.removeprefix(indent)
+            shown.append(line)
+            if line.startswith(fence):
+                fence = None
+        elif m := FENCE.match(line):
+            fence, indent = m[1], "\t" if line.startswith("\t") else ""
+            shown.append(line.removeprefix(indent))
+        elif not line.strip():
             shown.append("")
             notes.append("")
         elif line.startswith("\t"):
@@ -162,6 +220,10 @@ body { font: 400 16px/1.4 -apple-system, "SF Pro Text", "Helvetica Neue", system
 .slide h1 { font-size: 92px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.05; }
 .slide h2 { font-size: 62px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.1; margin-bottom: 14px; }
 .slide p { font-size: 36px; line-height: 1.35; max-width: 1250px; }
+.slide h3 { font-size: 42px; font-weight: 600; line-height: 1.2; }
+.slide ul, .slide ol { font-size: 36px; line-height: 1.35; max-width: 1250px; padding-left: 1.2em; }
+.slide li + li { margin-top: 14px; }
+.slide a { color: var(--accent); }
 .slide h2 ~ p { color: var(--soft); }
 .slide.section h1 { font-size: 120px; }
 .slide.title p { color: var(--muted); font-size: 32px; }
@@ -170,6 +232,9 @@ body { font: 400 16px/1.4 -apple-system, "SF Pro Text", "Helvetica Neue", system
   letter-spacing: 0.06em; padding: 0 28px 14px 0; border-bottom: 2px solid var(--fg); }
 .slide td { padding: 16px 28px 16px 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
 .slide code { font: 0.9em "SF Mono", Menlo, monospace; background: var(--code); padding: 0 0.25em; border-radius: 4px; }
+.slide pre { font: 26px/1.45 "SF Mono", Menlo, monospace; tab-size: 4; background: var(--code); padding: 26px 32px;
+  border-radius: 10px; align-self: flex-start; max-width: 100%; }
+.slide pre code { display: block; width: max-content; font: inherit; background: none; padding: 0; }
 .slide img, .slide svg.fig { flex: 0 1 auto; min-height: 0; max-width: 100%; align-self: flex-start; border-radius: 10px; }
 .slide img { object-fit: contain; object-position: left top; }
 .slide svg.fig { width: 100%; height: auto; }
@@ -177,7 +242,8 @@ body { font: 400 16px/1.4 -apple-system, "SF Pro Text", "Helvetica Neue", system
 .notes { display: none; }
 #notes { position: fixed; left: 0; right: 0; bottom: 0; max-height: 38vh; overflow: auto; background: #111; color: #eee;
   font-size: 20px; padding: 18px 28px; display: none; border-top: 1px solid #333; }
-#notes p { margin-bottom: 10px; max-width: 70em; }
+#notes p, #notes ul, #notes ol { margin-bottom: 10px; max-width: 70em; }
+#notes a { color: inherit; }
 body.shownotes #notes { display: block; }
 #count { position: fixed; right: 20px; bottom: 14px; color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
 body.shownotes #count { color: #888; z-index: 4; }
@@ -278,9 +344,11 @@ if (presenter) {
     timer.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
   timer.addEventListener('click', e => { e.stopPropagation(); start = Date.now(); tick(); });
-  setInterval(tick, 1000); tick();
+  setInterval(() => { tick(); if (peer && !peer.closed) peer.postMessage({}, '*'); }, 1000);  // a reloaded deck finds us again
+  tick();
 }
 addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;  // the browser's own shortcuts, such as print
   if (['ArrowRight', 'ArrowDown', 'PageDown', ' '].includes(e.key)) show(i + 1);
   else if (['ArrowLeft', 'ArrowUp', 'PageUp', 'Backspace'].includes(e.key)) show(i - 1);
   else if (e.key === 'Home') show(0);
@@ -297,6 +365,7 @@ let down = null, pending = null;
 addEventListener('mousedown', e => down = [e.clientX, e.clientY]);
 addEventListener('click', e => {
   clearTimeout(pending);
+  if (e.target.closest('a')) return;
   const moved = down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4;
   if (e.detail > 1 || moved) return;
   const step = e.clientX > innerWidth / 3 ? 1 : -1;
@@ -407,13 +476,17 @@ def rendered(dst):
 
 def main():
     args = [a for a in sys.argv[1:] if a != "--no-check"]
+    if len(args) > 2 or any(a.startswith("-") for a in args):
+        sys.exit("usage: build.py [slides.md] [slides.html] [--no-check]")
     src = args[0] if args else "slides.md"
-    dst = args[1] if len(args) > 1 else re.sub(r"\.md$", ".html", src)
+    dst = args[1] if len(args) > 1 else os.path.splitext(src)[0] + ".html"
+    if os.path.realpath(src) == os.path.realpath(dst):
+        sys.exit(f"{src} would be overwritten by its own deck")
     global BASE, SLIDE
     BASE = os.path.dirname(os.path.abspath(src))
     text = open(src, encoding="utf-8").read()
-    parts = re.split(r"^---\s*$", text, flags=re.M)
-    title = re.search(r"^#\s+(.*)", text, re.M)
+    parts, prose = split(text)
+    title = re.search(r"^#\s+(.*)", prose, re.M)
     out, titles = [], {}
     for k, part in enumerate(parts):
         SLIDE = k + 1
