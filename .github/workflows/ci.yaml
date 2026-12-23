@@ -12,10 +12,10 @@ jobs:
   test:
     runs-on: ubuntu-24.04 # brings Chrome
     timeout-minutes: 10
-    env:
-      CHROMIUM: google-chrome # AppArmor blocks the sandbox of the image's chromium
     permissions:
       contents: read
+    env:
+      CHROMIUM: google-chrome # AppArmor blocks the sandbox of the image's chromium
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -25,3 +25,20 @@ jobs:
         enable-cache: false
     - run: uv run --python 3.12 -m unittest
     - run: uvx --from . knackig example.md
+  required-status-check:
+    name: ci.required-status-check
+    needs:
+    - test
+    # GitHub Actions skips this job when any of the dependents fail. And skips
+    # are considered success in their weird logic. So we always run it and fail
+    # ourselves if necessary
+    if: always()
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+    - run: echo "Use this job as the required status check of this workflow"
+    - name: Check that all jobs were successful
+      env:
+        RESULTS: ${{ toJSON(needs) }}
+      run: |
+        echo "$RESULTS" | jq --exit-status 'all(.result == "success")' || exit 1
