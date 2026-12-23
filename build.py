@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render iA Presenter-style Markdown into one self-contained HTML deck.
 
-    python3 build.py [slides.md] [slides.html] [--no-check]
+    knackig [slides.md] [slides.html] [--no-check]
 
 `---` separates slides. Headings, tab-indented lines, tables, images and fenced code
 are shown; other paragraphs are speaker notes. A slide holding only a `#` heading is a
@@ -477,7 +477,7 @@ def rendered(dst):
 def main():
     args = [a for a in sys.argv[1:] if a != "--no-check"]
     if len(args) > 2 or any(a.startswith("-") for a in args):
-        sys.exit("usage: build.py [slides.md] [slides.html] [--no-check]")
+        sys.exit("usage: knackig [slides.md] [slides.html] [--no-check]")
     src = args[0] if args else "slides.md"
     dst = args[1] if len(args) > 1 else os.path.splitext(src)[0] + ".html"
     if os.path.realpath(src) == os.path.realpath(dst):
