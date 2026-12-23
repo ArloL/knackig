@@ -12,6 +12,8 @@ jobs:
   test:
     runs-on: ubuntu-24.04 # brings Chrome
     timeout-minutes: 10
+    env:
+      CHROMIUM: google-chrome # AppArmor blocks the sandbox of the image's chromium
     permissions:
       contents: read
     steps:
